@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AeroSafe alert preview</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #153050;
+    --muted: #526b84;
+    --line: #d8e7f4;
+    --blue: #1764ab;
+    --wash: #eff7ff;
+    --panel: #fbfdff;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: clamp(12px, 2.5vw, 34px);
+    color: var(--ink);
+    background: radial-gradient(ellipse at 45% 0%, #f8fcff 4%, #e0effe 65%, #d2e7f9);
+    font: 15px/1.45 system-ui, sans-serif;
+  }
+  .dashboard {
+    display: grid;
+    grid-template-columns: minmax(220px, .78fr) minmax(0, 2.25fr) minmax(220px, .8fr);
+    grid-template-areas: "summary chart overview";
+    align-items: stretch;
+    gap: 14px;
+    width: min(100%, 1650px);
+    margin-inline: auto;
+  }
+  .panel {
+    min-width: 0;
+    padding: clamp(16px, 2vw, 26px);
+    border: 1px solid #fff;
+    border-radius: 20px;
+    background: var(--panel);
+    box-shadow: 0 14px 40px #23588612;
+  }
+  .history { grid-area: summary; }
+  .chart { grid-area: chart; scroll-margin-top: 14px; }
+  .overview { grid-area: overview; }
+  h1, h2, p, figure, dl { margin: 0; }
+  h1 { font-size: clamp(1.28rem, 2.05vw, 1.8rem); line-height: 1.16; letter-spacing: -.04em; }
+  h2 { font-size: 1rem; line-height: 1.35; }
+  .summary-heading, .chart-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+  .location-picker, .range-picker { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .location-picker { flex: 1 1 130px; justify-content: flex-end; }
+  select, button { min-height: 44px; font: inherit; }
+  select {
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid #c6dcef;
+    border-radius: 9px;
+    padding: 7px 9px;
+    color: #16497b;
+    background: #edf6ff;
+    font-size: .85rem;
+  }
+  label, .muted { color: var(--muted); font-size: .8rem; }
+  :is(button, select, .chart):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  .event-list { list-style: none; display: grid; gap: 8px; margin: 16px 0 0; padding: 0; }
+  .event {
+    display: grid;
+    gap: 5px;
+    width: 100%;
+    padding: 11px 12px;
+    text-align: left;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    color: var(--ink);
+    background: #f6faff;
+    cursor: pointer;
+  }
+  .event:hover, .event[aria-pressed="true"] { border-color: #81b5e3; background: #e5f2ff; }
+  .event-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 7px; }
+  .event-heading strong { font-size: .86rem; }
+  .event-meta { color: var(--muted); font-size: .76rem; }
+  .alert-heading { display: flex; gap: 11px; align-items: flex-start; }
+  .alert-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    height: 42px;
+    border-radius: 11px;
+    color: #fff;
+    background: linear-gradient(145deg, #3989cf, #1662a9);
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .alert-heading p { margin-top: 4px; }
+  time, dd, output { font-variant-numeric: tabular-nums; }
+  .metrics { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  .metrics div { padding: 10px 12px; border-radius: 10px; background: var(--wash); }
+  dt { color: var(--muted); font-size: .76rem; }
+  dd { font-size: 1.12rem; font-weight: 680; }
+  dt + dd { margin: 2px 0 0; }
+  dd small { font-size: .72rem; font-weight: 450; }
+  canvas { display: block; width: 100%; height: clamp(290px, 54vh, 520px); margin: 10px 0; }
+  output { color: var(--blue); font-weight: 670; }
+  figcaption { margin-top: 4px; }
+  #back {
+    border: 1px solid #c6dcef;
+    border-radius: 9px;
+    padding: 6px 12px;
+    color: #16497b;
+    background: #edf6ff;
+    cursor: pointer;
+  }
+  @media (max-width: 1080px) {
+    .dashboard {
+      grid-template-columns: minmax(0, 1.6fr) minmax(225px, .85fr);
+      grid-template-areas: "chart overview" "summary summary";
+    }
+    .event-list { grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); }
+    .location-picker { flex: 0 1 auto; }
+  }
+  @media (max-width: 680px) {
+    .dashboard { grid-template-columns: minmax(0, 1fr); grid-template-areas: "overview" "chart" "summary"; gap: 10px; }
+    .panel { padding: 15px; border-radius: 15px; }
+    .event-list { grid-template-columns: minmax(0, 1fr); }
+    canvas { height: clamp(230px, 65vw, 340px); }
+  }
+</style>
+</head>
+<body>
+<main class="dashboard" aria-label="AeroSafe alert dashboard">
+  <section class="panel history" aria-labelledby="summary-title">
+    <div class="summary-heading">
+      <h2 id="summary-title">Summary</h2>
+      <div class="location-picker">
+        <label for="location">Location</label>
+        <select id="location">
+          <option value="all">All locations</option>
+          <option value="restroom-a">Restroom A</option>
+          <option value="restroom-b">Restroom B</option>
+          <option value="auditorium-a">Auditorium A</option>
+        </select>
+      </div>
+    </div>
+    <ul class="event-list" id="event-list"></ul>
+  </section>
+
+  <section class="panel chart" id="chart-panel" tabindex="-1" aria-labelledby="chart-title">
+    <div class="chart-heading">
+      <h2 id="chart-title">PM2.5 &middot; last 30 seconds</h2>
+      <div class="range-picker" id="range-picker">
+        <label for="range">Time range</label>
+        <select id="range">
+          <option value="present">Present</option>
+          <option value="minute">Minute</option>
+          <option value="hour">Hour</option>
+        </select>
+      </div>
+      <button id="back" type="button" hidden>&larr; Back to live</button>
+    </div>
+    <figure>
+      <canvas id="chart" role="img" aria-labelledby="chart-title" aria-describedby="chart-note">
+        Simulated PM2.5 measurements plotted over time.
+      </canvas>
+      <output id="reading" aria-live="off"></output>
+      <figcaption class="muted" id="chart-note">Simulated readings</figcaption>
+    </figure>
+  </section>
+
+  <section class="panel overview" aria-labelledby="alert-title">
+    <div class="alert-heading">
+      <span class="alert-icon" aria-hidden="true">!</span>
+      <div>
+        <h1 id="alert-title">Possible vaping detected</h1>
+        <p class="muted" id="alert-location"></p>
+      </div>
+    </div>
+    <dl class="metrics">
+      <div><dt>Alert time</dt><dd><time id="alert-time"></time></dd><span class="muted" id="alert-date"></span></div>
+      <div><dt>Peak PM2.5</dt><dd><span id="peak-value"></span> <small>&micro;g/m&sup3;</small></dd></div>
+      <div><dt>Pre-event baseline</dt><dd><span id="baseline-value"></span> <small>&micro;g/m&sup3;</small></dd></div>
+      <div><dt>Humidity at alert</dt><dd><span id="humidity-value"></span><small>% RH</small></dd></div>
+    </dl>
+  </section>
+</main>
+
+<script>
+  const byId = (id) => document.getElementById(id);
+  const canvas = byId('chart');
+  const context = canvas.getContext('2d');
+  const locationPicker = byId('location');
+  const rangePicker = byId('range');
+  const eventList = byId('event-list');
+  const chartPanel = byId('chart-panel');
+  const mobile = window.matchMedia('(max-width: 680px)');
+  const compact = window.matchMedia('(max-width: 1080px)');
+  const dashboard = document.querySelector('.dashboard');
+  const summaryPanel = document.querySelector('.history');
+  const overviewPanel = document.querySelector('.overview');
+
+  function arrangePanels() {
+    if (mobile.matches) dashboard.append(overviewPanel, chartPanel, summaryPanel);
+    else if (compact.matches) dashboard.append(chartPanel, overviewPanel, summaryPanel);
+    else dashboard.append(summaryPanel, chartPanel, overviewPanel);
+  }
+
+  mobile.addEventListener('change', arrangePanels);
+  compact.addEventListener('change', arrangePanels);
+  arrangePanels();
+  const unit = '\u00b5g/m\u00b3';
+  const separator = ' \u00b7 ';
+  const startedAt = Math.floor(Date.now() / 1000);
+  const rooms = {
+    'restroom-a': { name: 'Restroom A', baseline: 9 },
+    'restroom-b': { name: 'Restroom B', baseline: 12 },
+    'auditorium-a': { name: 'Auditorium A', baseline: 8 }
+  };
+  const events = [
+    { id: 'a1', room: 'restroom-a', ago: 23, peak: 86, humidity: 58, rise: 8, fall: 20 },
+    { id: 'b1', room: 'restroom-b', ago: 98, peak: 73, humidity: 63, rise: 12, fall: 28 },
+    { id: 'a2', room: 'restroom-a', ago: 260, peak: 96, humidity: 61, rise: 12, fall: 65 },
+    { id: 'c1', room: 'auditorium-a', ago: 840, peak: 64, humidity: 52, rise: 14, fall: 55 },
+    { id: 'b2', room: 'restroom-b', ago: 2780, peak: 79, humidity: 62, rise: 20, fall: 85 },
+    { id: 'a3', room: 'restroom-a', ago: 8280, peak: 74, humidity: 57, rise: 90, fall: 220 }
+  ].map((event) => ({ ...event, time: startedAt - event.ago }));
+  const ranges = {
+    present: { size: 30, label: 'last 30 seconds' },
+    minute: { size: 900, label: 'last 15 minutes' },
+    hour: { size: 21600, label: 'last 6 hours' }
+  };
+  const timeFormat = new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', second: '2-digit'
+  });
+  const shortTime = new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit'
+  });
+  const dateFormat = new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', month: 'short', day: 'numeric'
+  });
+  let selectedEvent = null;
+
+  function filteredEvents() {
+    return locationPicker.value === 'all'
+      ? events
+      : events.filter((event) => event.room === locationPicker.value);
+  }
+
+  function sampleAt(room, sampleEvents, second) {
+    const baseline = rooms[room].baseline;
+    for (const event of sampleEvents) {
+      const offset = second - event.time;
+      const duration = offset < 0 ? event.rise : event.fall;
+      if (Math.abs(offset) > duration) continue;
+      return Math.round(baseline + (event.peak - baseline) * (1 - Math.abs(offset) / duration));
+    }
+    return baseline;
+  }
+
+  function renderSummary() {
+    for (const event of filteredEvents()) {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      const heading = document.createElement('span');
+      const name = document.createElement('strong');
+      const time = document.createElement('time');
+      const metrics = document.createElement('span');
+
+      button.type = 'button';
+      button.id = 'event-' + event.id;
+      button.className = 'event';
+      button.setAttribute('aria-controls', 'chart-panel');
+      button.setAttribute('aria-pressed', String(event === selectedEvent));
+      heading.className = 'event-heading';
+      name.textContent = rooms[event.room].name;
+      time.className = 'event-meta';
+      time.dateTime = new Date(event.time * 1000).toISOString();
+      time.textContent = timeFormat.format(event.time * 1000);
+      metrics.className = 'event-meta';
+      metrics.textContent = 'Peak ' + event.peak + ' / baseline ' + rooms[event.room].baseline
+        + ' ' + unit + separator + event.humidity + '% RH';
+
+      heading.append(name, time);
+      button.append(heading, metrics);
+      button.addEventListener('click', () => {
+        selectedEvent = event;
+        render();
+        if (mobile.matches) chartPanel.focus();
+        else byId('back').focus({ preventScroll: true });
+      });
+      row.append(button);
+      eventList.append(row);
+    }
+  }
+
+  function renderOverview(event) {
+    const date = new Date(event.time * 1000);
+    byId('alert-location').textContent = rooms[event.room].name;
+    byId('alert-time').dateTime = date.toISOString();
+    byId('alert-time').textContent = timeFormat.format(date);
+    byId('alert-date').textContent = dateFormat.format(date) + separator + 'UTC+8';
+    byId('peak-value').textContent = event.peak;
+    byId('baseline-value').textContent = rooms[event.room].baseline;
+    byId('humidity-value').textContent = event.humidity;
+  }
+
+  function drawChart() {
+    const now = Math.max(startedAt, Math.floor(Date.now() / 1000));
+    const liveEvent = filteredEvents()[0];
+    const room = (selectedEvent || liveEvent).room;
+    const view = ranges[rangePicker.value];
+    const end = selectedEvent ? selectedEvent.time + selectedEvent.fall : now;
+    const start = selectedEvent ? selectedEvent.time - selectedEvent.rise - 5 : end - view.size;
+    const roomEvents = selectedEvent ? [selectedEvent] : events.filter((event) => event.room === room);
+    const markers = roomEvents.filter((event) => event.time >= start && event.time <= end);
+    const peak = roomEvents.reduce((max, event) => Math.max(max, event.peak), 0);
+    const ceiling = Math.max(100, Math.ceil(peak / 25) * 25);
+
+    const { width, height } = canvas.getBoundingClientRect();
+    if (width === 0 || height === 0) return;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+
+    const left = 32, right = width - 12, top = 12, bottom = height - 27;
+    const x = (second) => left + (second - start) * (right - left) / (end - start);
+    const y = (value) => bottom - value * (bottom - top) / ceiling;
+    const samples = new Set([start, end]);
+    const step = Math.max(1, Math.ceil((end - start) / 160));
+    for (let t = Math.ceil(start / step) * step; t < end; t += step) samples.add(t);
+    for (const event of roomEvents) {
+      for (const t of [event.time - event.rise, event.time, event.time + event.fall]) {
+        if (t >= start && t <= end) samples.add(t);
+      }
+    }
+    const points = [...samples].sort((a, b) => a - b);
+
+    context.font = '11px system-ui, sans-serif';
+    context.textBaseline = 'middle';
+    context.textAlign = 'right';
+    for (let value = 0; value <= ceiling; value += 25) {
+      context.beginPath();
+      context.strokeStyle = '#d8e7f4';
+      context.moveTo(left, y(value));
+      context.lineTo(right, y(value));
+      context.stroke();
+      context.fillStyle = '#526b84';
+      context.fillText(value, left - 7, y(value));
+    }
+
+    function trace() {
+      context.moveTo(left, y(sampleAt(room, roomEvents, start)));
+      for (const t of points.slice(1)) context.lineTo(x(t), y(sampleAt(room, roomEvents, t)));
+    }
+
+    const fill = context.createLinearGradient(0, top, 0, bottom);
+    fill.addColorStop(0, '#4aa5ed55');
+    fill.addColorStop(1, '#4aa5ed08');
+    context.beginPath();
+    trace();
+    context.lineTo(right, bottom);
+    context.lineTo(left, bottom);
+    context.closePath();
+    context.fillStyle = fill;
+    context.fill();
+
+    context.beginPath();
+    context.setLineDash([4, 4]);
+    context.strokeStyle = '#548ac0';
+    for (const event of markers) {
+      context.moveTo(x(event.time), y(event.peak));
+      context.lineTo(x(event.time), bottom);
+    }
+    context.stroke();
+    context.setLineDash([]);
+
+    context.beginPath();
+    trace();
+    context.lineWidth = 2.5;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.strokeStyle = '#1764ab';
+    context.stroke();
+
+    for (const [second, value] of [...markers.map((event) => [event.time, event.peak]), [end, sampleAt(room, roomEvents, end)]]) {
+      context.beginPath();
+      context.arc(x(second), y(value), 4.5, 0, Math.PI * 2);
+      context.fillStyle = '#1764ab';
+      context.fill();
+      context.strokeStyle = '#fbfdff';
+      context.lineWidth = 2;
+      context.stroke();
+    }
+
+    const axisFormat = selectedEvent || rangePicker.value === 'present' ? timeFormat : shortTime;
+    context.textBaseline = 'top';
+    context.textAlign = 'left';
+    context.fillStyle = '#526b84';
+    context.fillText(axisFormat.format(start * 1000), left, bottom + 7);
+    context.textAlign = 'right';
+    context.fillText(axisFormat.format(end * 1000), right, bottom + 7);
+    byId('reading').textContent = selectedEvent
+      ? 'Returned to ' + rooms[room].baseline + ' ' + unit + separator + timeFormat.format(end * 1000)
+      : sampleAt(room, roomEvents, end) + ' ' + unit + separator + timeFormat.format(end * 1000);
+  }
+
+  function render() {
+    const event = selectedEvent || filteredEvents()[0];
+    eventList.replaceChildren();
+    renderSummary();
+    renderOverview(event);
+    byId('range-picker').hidden = Boolean(selectedEvent);
+    byId('back').hidden = !selectedEvent;
+    byId('chart-title').textContent = selectedEvent
+      ? 'PM2.5 event history' + separator + rooms[event.room].name
+      : 'PM2.5' + separator + ranges[rangePicker.value].label + separator + rooms[event.room].name;
+    byId('chart-note').textContent = selectedEvent
+      ? 'Simulated readings from before the alert through recovery.'
+      : 'Simulated readings. Dashed markers show sample alerts.';
+    drawChart();
+  }
+
+  byId('back').addEventListener('click', () => {
+    const previous = selectedEvent;
+    selectedEvent = null;
+    render();
+    byId('event-' + previous.id).focus();
+  });
+  locationPicker.addEventListener('change', () => {
+    selectedEvent = null;
+    render();
+  });
+  rangePicker.addEventListener('change', render);
+  render();
+  new ResizeObserver(drawChart).observe(canvas);
+  window.setInterval(() => {
+    if (!selectedEvent) drawChart();
+  }, 1000);
+</script>
+</body>
+</html>
